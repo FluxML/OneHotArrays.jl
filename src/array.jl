@@ -183,18 +183,14 @@ Base.hcat(x::OneHotMatrix, xs::OneHotMatrix...) =
 Base.hcat(x::OneHotVector, xs::OneHotVector...) =
   OneHotMatrix(UInt32[_indices(x), _indices.(xs)...], _nlabels(x, xs...))
 
-if isdefined(Base, :stack)
-  import Base: _stack
-else
-  import Compat: _stack
-end
-function _stack(::Colon, xs::AbstractArray{<:OneHotArray})
+function Base.stack(xs::AbstractArray{<:OneHotArray}; dims = :)
+  dims isa Colon || return invoke(stack, Tuple{Any}, xs; dims)
   n = _nlabels(first(xs))
   all(x -> _nlabels(x)==n, xs) || throw(DimensionMismatch("The number of labels are not the same for all one-hot arrays."))
-  OneHotArray(Compat.stack(_indices, xs), n)
+  OneHotArray(stack(_indices, xs), n)
 end
 
-Base.reduce(::typeof(hcat), xs::AbstractVector{<:OneHotArray{<:Any, 0, 1}}) = Compat.stack(xs)
+Base.reduce(::typeof(hcat), xs::AbstractVector{<:OneHotArray{<:Any, 0, 1}}) = stack(xs)
 function Base.reduce(::typeof(hcat), xs::AbstractVector{<:OneHotMatrix})
   n = _nlabels(first(xs))
   all(x -> _nlabels(x)==n, xs) || throw(DimensionMismatch("The number of labels are not the same for all one-hot arrays."))
