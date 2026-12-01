@@ -87,6 +87,8 @@ end
 function Base.copyto!(dst::Array{T,N}, src::OneHotArray{<:Any,<:Any,N,<:AnyGPUArray}) where {T,N}
   copyto!(dst, adapt(Array, src))
 end
+# Julia 1.13's `collect` calls `copyto_unaliased!`, bypassing the methods above
+Base.collect(x::OneHotArray{<:Any,<:Any,<:Any,<:AbstractArray}) = copyto!(Array{Bool}(undef, size(x)), x)
 
 function Base.showarg(io::IO, x::OneHotArray, toplevel)
   print(io, ndims(x) == 1 ? "OneHotVector(" : ndims(x) == 2 ? "OneHotMatrix(" : "OneHotArray(")
