@@ -1,6 +1,20 @@
 using OneHotArrays
 using Test, LinearAlgebra
+using Adapt: adapt
 using Compat: stack
+using Aqua
+
+@testset "Aqua" begin
+  Aqua.test_all(OneHotArrays; ambiguities = false, persistent_tasks = false)
+  # Only against Base and our dependencies: e.g. StaticArrays, loaded by NNlib's dependencies,
+  # defines StaticMatrix * AbstractVector.
+  owners = (OneHotArrays, Base, Core, LinearAlgebra, OneHotArrays.Adapt,
+            OneHotArrays.ChainRulesCore, OneHotArrays.GPUArraysCore, OneHotArrays.NNlib)
+  ambs = filter(Test.detect_ambiguities(OneHotArrays)) do (m1, m2)
+    Base.moduleroot(m1.module) in owners && Base.moduleroot(m2.module) in owners
+  end
+  @test isempty(ambs)
+end
 
 @testset "OneHotArray" begin
   include("array.jl")

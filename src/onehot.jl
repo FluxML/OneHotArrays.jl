@@ -101,9 +101,11 @@ function _onehotbatch(data, labels, default)
 end
 
 function onehotbatch(data::AbstractArray{<:Integer}, labels::AbstractUnitRange{<:Integer})
-  lo, hi = extrema(data)
-  lo < first(labels) && error("Value $lo not found in labels")
-  hi > last(labels) && error("Value $hi not found in labels")
+  if !isempty(data)
+    lo, hi = extrema(data)
+    lo < first(labels) && error("Value $lo not found in labels")
+    hi > last(labels) && error("Value $hi not found in labels")
+  end
   offset = 1 - first(labels)
   indices = UInt32.(data .+ offset)
   return OneHotArray(indices, length(labels))
@@ -170,7 +172,7 @@ function _fast_argmax(x::OneHotLike)
   if _isonehot(x)
     return _indices(x)
   else
-    return _fast_argmax(convert(_onehot_bool_type(x), x))
+    return _fast_argmax(_dense(x))
   end
 end
 
@@ -178,4 +180,4 @@ ChainRulesCore.@non_differentiable onehot(::Any...)
 ChainRulesCore.@non_differentiable onehotbatch(::Any...)
 ChainRulesCore.@non_differentiable onecold(::Any...)
 
-ChainRulesCore.@non_differentiable (::Type{<:OneHotArray})(indices::Any, L::Int)
+ChainRulesCore.@non_differentiable (::Type{<:OneHotArray})(indices::Union{Integer, AbstractArray}, L::Int)

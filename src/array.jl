@@ -40,11 +40,21 @@ Stored efficiently as a vector of indices with type `I` and eltype `T`.
 const OneHotMatrix{T, I} = OneHotArray{T, 1, 2, I}
 OneHotMatrix(indices, L) = OneHotArray(indices, L)
 
-# use this type so reshaped arrays hit fast paths
-# e.g. argmax
+"""
+    OneHotLike{T, N, M, I}
+
+Either a [`OneHotArray{T, N, M, I}`](@ref OneHotArray) or a `reshape` of one,
+a `Base.ReshapedArray{Bool, M}` whose parent stores indices of type `I`.
+
+A reshape that keeps the first dimension, `size(x, 1) == L`, is still one-hot,
+and functions such as `*` and [`onecold`](@ref) work on its indices directly.
+"""
 const OneHotLike{T, N, var"N+1", I} =
   Union{OneHotArray{T, N, var"N+1", I},
         Base.ReshapedArray{Bool, var"N+1", <:OneHotArray{T, <:Any, <:Any, I}}}
+
+const GPUOneHotArray = OneHotArray{<:Any, <:Any, <:Any, <:AnyGPUArray}
+const GPUOneHotLike = Union{GPUOneHotArray, Base.ReshapedArray{Bool, <:Any, <:GPUOneHotArray}}
 
 _isonehot(x::OneHotArray) = true
 _isonehot(x::Base.ReshapedArray{<:Any, <:Any, <:OneHotArray}) = (size(x, 1) == parent(x).nlabels)
@@ -73,22 +83,54 @@ end
 function Base.getindex(x::OneHotArray{<:Any, N}, ::Colon, I::Vararg{Any, N}) where N
   return OneHotArray(x.indices[I...], x.nlabels)
 end
-Base.getindex(x::OneHotArray, ::Colon) = BitVector(reshape(x, :))
+Base.getindex(x::OneHotArray, ::Colon) = vec(_dense(x))
 Base.getindex(x::OneHotArray{<:Any, N}, ::Colon, ::Vararg{Colon, N}) where N = x
+
+Base.view(x::OneHotArray{<:Any, N, <:Any, <:AbstractArray}, ::Colon, I::Vararg{Any, N}) where N =
+  OneHotArray(view(x.indices, I...), x.nlabels)
+
+# A dense array on the same device, for the generic fallbacks, which would index a GPU array
+# element by element.
+_dense(x::OneHotLike, ::Type{T} = Bool) where T = T.(x)
+_dense(x::Adjoint, ::Type{T} = Bool) where T = adjoint(_dense(parent(x), T))
+_dense(x::Transpose, ::Type{T} = Bool) where T = transpose(_dense(parent(x), T))
+
+for eq in (:(==), :isequal)
+  @eval function Base.$eq(x::OneHotLike, y::OneHotLike)
+    size(x) == size(y) || return false
+    _isonehot(x) && _isonehot(y) && _comparable(_indices(x), _indices(y)) &&
+      return $eq(_indices(x), _indices(y))
+    return $eq(_dense(x), _dense(y))
+  end
+end
+# a view such as view(x, :, 1) stores a 0-dimensional array, a OneHotVector an integer
+_comparable(i, j) = (i isa Integer) == (j isa Integer)
+
+Base.mapreduce(f, op, x::GPUOneHotLike; kw...) = mapreduce(f, op, _dense(x); kw...)
+Base.count(f, x::GPUOneHotLike; kw...) = count(f, _dense(x); kw...)
 
 Base.similar(x::OneHotArray{<:Any,<:Any,<:Any,<:AbstractArray}, ::Type{T}, size::Base.Dims) where T =
   similar(x.indices, T, size)
 
-function Base.copyto!(dst::AbstractArray{T,N}, src::OneHotArray{<:Any,<:Any,N,<:AbstractArray}) where {T,N}
+function Base.copyto!(dst::DenseArray{T,N}, src::OneHotArray{<:Any,<:Any,N,<:AbstractArray}) where {T,N}
   size(dst) == size(src) || return invoke(copyto!, Tuple{typeof(dst), AbstractArray{Bool,N}}, dst, src)
   dst .= reshape(src.indices, 1, size(src.indices)...) .== (1:src.nlabels)
+  return dst
+end
+function Base.copyto!(dst::DenseArray{T,N}, src::Base.ReshapedArray{Bool,N,<:GPUOneHotArray}) where {T,N}
+  size(dst) == size(src) || return invoke(copyto!, Tuple{typeof(dst), AbstractArray{Bool,N}}, dst, src)
+  dst .= Bool.(src)
   return dst
 end
 function Base.copyto!(dst::Array{T,N}, src::OneHotArray{<:Any,<:Any,N,<:AnyGPUArray}) where {T,N}
   copyto!(dst, adapt(Array, src))
 end
+function Base.copyto!(dst::Array{T,N}, src::Base.ReshapedArray{Bool,N,<:GPUOneHotArray}) where {T,N}
+  copyto!(dst, adapt(Array, src))
+end
 # Julia 1.13's `collect` calls `copyto_unaliased!`, bypassing the methods above
 Base.collect(x::OneHotArray{<:Any,<:Any,<:Any,<:AbstractArray}) = copyto!(Array{Bool}(undef, size(x)), x)
+Base.collect(x::Base.ReshapedArray{Bool,<:Any,<:GPUOneHotArray}) = copyto!(Array{Bool}(undef, size(x)), x)
 
 function Base.showarg(io::IO, x::OneHotArray, toplevel)
   print(io, ndims(x) == 1 ? "OneHotVector(" : ndims(x) == 2 ? "OneHotMatrix(" : "OneHotArray(")
@@ -106,15 +148,10 @@ end
 # copy CuArray versions back before trying to print them:
 for fun in (:show, :print_array)  # print_array is used by 3-arg show
   @eval begin
-    Base.$fun(io::IO, X::OneHotLike{T, N, var"N+1", <:AbstractGPUArray}) where {T, N, var"N+1"} = 
-      Base.$fun(io, adapt(Array, X))
-    Base.$fun(io::IO, X::LinearAlgebra.AdjOrTrans{Bool, <:OneHotLike{T, N, <:Any, <:AbstractGPUArray}}) where {T, N} = 
-      Base.$fun(io, adapt(Array, X))
+    Base.$fun(io::IO, X::GPUOneHotLike) = Base.$fun(io, adapt(Array, X))
+    Base.$fun(io::IO, X::LinearAlgebra.AdjOrTrans{Bool, <:GPUOneHotLike}) = Base.$fun(io, adapt(Array, X))
   end
 end
-
-_onehot_bool_type(::OneHotLike{<:Any, <:Any, var"N+1", <:Union{Integer, AbstractArray}}) where {var"N+1"} = Array{Bool, var"N+1"}
-_onehot_bool_type(::OneHotLike{<:Any, <:Any, var"N+1", <:AbstractGPUArray}) where {var"N+1"} = AbstractGPUArray{Bool, var"N+1"}
 
 _notall_onehot(x::OneHotArray, xs::OneHotArray...) = false
 _notall_onehot(x::OneHotLike, xs::OneHotLike...) = any(x -> !_isonehot(x), (x, xs...))
@@ -164,17 +201,31 @@ function Base.reduce(::typeof(hcat), xs::AbstractVector{<:OneHotMatrix})
   OneHotArray(reduce(vcat, _indices.(xs)), n)
 end
 
-Adapt.adapt_structure(T, x::OneHotArray) = OneHotArray(adapt(T, _indices(x)), x.nlabels)
+function Adapt.adapt_structure(T, x::OneHotArray)
+  indices = adapt(T, _indices(x))
+  # e.g. adapt(Array{Float32}, x) converts the indices to Float32
+  eltype(indices) <: Integer || (indices = convert(AbstractArray{eltype(x.indices)}, indices))
+  return OneHotArray(indices, x.nlabels)
+end
 
-function Base.BroadcastStyle(::Type{<:OneHotArray{<:Any, <:Any, var"N+1", T}}) where {var"N+1", T <: AbstractGPUArray}
+function Base.BroadcastStyle(::Type{<:OneHotArray{<:Any, <:Any, var"N+1", T}}) where {var"N+1", T <: AnyGPUArray}
   # We want CuArrayStyle{N+1}(). There's an AbstractGPUArrayStyle but it doesn't do what we need.
   S = Base.BroadcastStyle(T)
   typeof(S)(Val{var"N+1"}())
 end
+function Base.BroadcastStyle(::Type{<:Base.ReshapedArray{Bool, M, <:OneHotArray{<:Any, <:Any, <:Any, T}}}) where {M, T <: AnyGPUArray}
+  S = Base.BroadcastStyle(T)
+  typeof(S)(Val{M}())
+end
 
 Base.map(f, x::OneHotLike) = Base.broadcast(f, x)
 
-Base.argmax(x::OneHotLike; dims = Colon()) =
-  (_isonehot(x) && dims == 1) ?
-    reshape(CartesianIndex.(_indices(x), CartesianIndices(_indices(x))), 1, size(_indices(x))...) :
-    invoke(argmax, Tuple{AbstractArray}, x; dims = dims)
+function Base.argmax(x::OneHotLike; dims = Colon())
+  if ndims(x) > 1 && _isonehot(x) && dims == 1
+    i = _indices(x)
+    return reshape(CartesianIndex.(i, CartesianIndices(i)), 1, size(i)...)
+  end
+  return _argmax(x, dims)
+end
+_argmax(x, dims) = invoke(argmax, Tuple{AbstractArray}, x; dims = dims)
+_argmax(x::GPUOneHotLike, dims) = argmax(_dense(x); dims = dims)
