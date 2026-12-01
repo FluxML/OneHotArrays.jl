@@ -1,7 +1,6 @@
 using OneHotArrays
 using Test, LinearAlgebra
 using Adapt: adapt
-using Compat: stack
 using Aqua
 
 @testset "Aqua" begin

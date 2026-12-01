@@ -4,7 +4,6 @@ using Adapt
 using ChainRulesCore
 using GPUArraysCore
 using LinearAlgebra
-using Compat: Compat
 using NNlib
 
 export onehot, onehotbatch, onecold,

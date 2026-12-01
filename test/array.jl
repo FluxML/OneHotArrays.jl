@@ -83,6 +83,7 @@ end
   @test stack([om, om]) == cat(om, om; dims = 3)
   @test stack([om, om]) isa OneHotArray
   @test stack([oa, oa, oa, oa]) isa OneHotArray
+  @test stack([om, om]; dims = 1) == stack([collect(om), collect(om)]; dims = 1)
 
   # reduce(hcat)
   @test reduce(hcat, [ov, ov]) == hcat(ov, ov)
