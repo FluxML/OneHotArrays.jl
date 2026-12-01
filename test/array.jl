@@ -131,6 +131,38 @@ end
   @test argmax(om; dims = 2) == argmax(convert(Array{Bool}, om); dims = 2)
   @test argmax(oa; dims = 1) == argmax(convert(Array{Bool}, oa); dims = 1)
   @test argmax(oa; dims = 3) == argmax(convert(Array{Bool}, oa); dims = 3)
+  @test argmax(ov; dims = 1) == argmax(convert(Array{Bool}, ov); dims = 1)
+end
+
+@testset "Equality" begin
+  @test om == OneHotMatrix(copy(om.indices), 10)
+  @test isequal(om, OneHotMatrix(copy(om.indices), 10))
+  @test om != OneHotMatrix(om.indices, 11)
+  @test om != OneHotMatrix(mod1.(om.indices .+ 1, 10), 10)
+  @test ov == OneHotVector(ov.indices, 10)
+  @test reshape(oa, 10, :) == OneHotMatrix(vec(oa.indices), 10)
+  @test reshape(oa, 50, :) == reshape(collect(oa), 50, :)  # not one-hot
+  @test reshape(oa, 50, :) != reshape(OneHotArray(mod1.(oa.indices .+ 1, 10), 10), 50, :)
+  @test view(om, :, 3) == om[:, 3]
+end
+
+@testset "view" begin
+  @test view(om, :, 2:4) isa OneHotMatrix
+  @test view(om, :, 2:4) == om[:, 2:4]
+  @test view(om, :, [true, false, true, false, true]) == om[:, [1, 3, 5]]
+  @test view(oa, :, 2, :) isa OneHotMatrix
+  @test view(oa, :, 2, :) == oa[:, 2, :]
+  @test view(om, :, 3) == collect(om)[:, 3]
+  @test_throws BoundsError view(om, :, 6)
+  A = rand(3, 10)
+  @test A * view(om, :, 2:4) ≈ A * collect(om)[:, 2:4]
+  @test A * view(om, :, 3) ≈ A * collect(om)[:, 3]
+end
+
+@testset "adapt" begin
+  y = adapt(Array{Float32}, om)  # must not convert the indices
+  @test eltype(y.indices) == eltype(om.indices)
+  @test y == om
 end
 
 @testset "Forward map to broadcast" begin

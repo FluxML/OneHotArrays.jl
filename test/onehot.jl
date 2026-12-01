@@ -32,6 +32,8 @@
   @test onehotbatch([2 3 7 4], 2:7) == onehotbatch([2 3 7 4], Tuple(2:7))
   @test_throws Exception onehotbatch([2, -1], 0:4)
   @test_throws Exception onehotbatch([2, 5], 0:4)
+  @test onehotbatch(Int[], 1:3) isa OneHotMatrix
+  @test size(onehotbatch(Int[], 1:3)) == (3, 0)
 
   # inferrabiltiy tests
   @test @inferred(onehot(20, 10:10:30)) == [false, true, false]

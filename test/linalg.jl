@@ -86,9 +86,43 @@ end
   @test mul!(d3, A, b7') == A[:,[1, 2, 3, 1, 2, 3]]
   @test mul!(d3, A, transpose(b7)) == A[:,[1, 2, 3, 1, 2, 3]]
 
+  # reshaped but still one-hot, issue 31
+  A6 = reshape(1:18, 3, 6)
+  d5 = fill(NaN, 3, 3)
+  @test mul!(d5, A6, b4') == A6 * collect(b4)'
+  @test mul!(d5, A6, transpose(b4)) == A6 * collect(b4)'
+  @test A6 * b4' == A6 * collect(b4)'
+
   d4 = fill(NaN, 4, 4)
   @test_throws DimensionMismatch mul!(d4, A, b3')
   @test_throws DimensionMismatch mul!(d4, A, transpose(b3))
   @test_throws DimensionMismatch mul!(d1, fill(1, (4,4)), b3')
   @test_throws DimensionMismatch mul!(d1, fill(1, (4,4)), transpose(b3))
+end
+
+@testset "vector-OneHot products, ambiguities with LinearAlgebra" begin
+  v = rand(3)
+  b = OneHotMatrix([1, 3, 2, 3], 3)
+  @test v' * b ≈ v' * collect(b)
+  @test v' * b isa Adjoint
+  @test transpose(v) * b ≈ transpose(v) * collect(b)
+  @test transpose(v) * b isa Transpose
+  @test Diagonal(v) * OneHotVector(2, 3) == Diagonal(v) * collect(OneHotVector(2, 3))
+  @test transpose([true, false, true]) * OneHotVector(3, 3) == 1
+
+  bv = vec(b)  # not one-hot
+  A = rand(2, 12)
+  @test A * bv ≈ A * collect(bv)
+  @test mul!(fill(NaN, 2), A, bv) ≈ A * collect(bv)
+  u = rand(12)
+  @test u' * bv ≈ u' * collect(bv)
+end
+
+@testset "triangular matrices" begin
+  U = UpperTriangular(rand(3, 3))
+  b = OneHotMatrix([1, 3, 2, 3], 3)
+  @test U * OneHotVector(2, 3) ≈ collect(U)[:, 2]
+  @test mul!(fill(NaN, 3), U, OneHotVector(2, 3)) ≈ collect(U)[:, 2]
+  @test mul!(fill(NaN, 3, 4), U, b) ≈ collect(U) * collect(b)
+  @test mul!(fill(NaN, 3, 3), U, b[:, 1:3]') ≈ collect(U) * collect(b[:, 1:3])'
 end

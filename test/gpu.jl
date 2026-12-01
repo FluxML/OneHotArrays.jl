@@ -65,10 +65,9 @@ end
   gB = rand(3, 3) |> cu
   @test_throws DimensionMismatch LinearAlgebra.mul!(similar(gB, 3, 3), gB, y)
 
-  #TODO: the below fails due to method ambiguity and GPU scalar indexing
-  y = reshape(y, 3, 2)
+  y = reshape(y, 3, 2)  # not one-hot
   gA = rand(2, 3) |> cu
-  @test_broken LinearAlgebra.mul!(similar(gA, 2, 2), gA, y) ≈ gA*y
+  @test LinearAlgebra.mul!(similar(gA, 2, 2), gA, y) ≈ gA*y
 
   A = cu([1 3 5; 2 4 6; 3 6 9])
   b3_dense = cu(Array(OneHotMatrix([1, 1, 2], 4)))
@@ -83,7 +82,9 @@ end
   y1 = onehotbatch([1, 3, 0, 2], 0:9) |> cu
   y2 = onehotbatch([1, 3, 0, 2] |> cu, 0:9)
   @test y1.indices == y2.indices
-  @test_broken y1 == y2  # issue 28
+  @test y1 == y2  # issue 28
+  @test isequal(y1, y2)
+  @test y1 != onehotbatch([1, 3, 0, 1] |> cu, 0:9)
 
   if !CUDA.functional()
     # Here CUDA gives an error which @test_throws does not notice,
@@ -117,4 +118,61 @@ end
   @test contains(repr("text/plain", cx), string(typeof(cx.indices)))
   # 2-arg show, https://github.com/FluxML/Flux.jl/issues/1905
   @test repr(cx) == "Bool[1 0 0; 0 1 0; 0 0 1]"
+end
+
+@testset "reductions gpu" begin
+  x = onehotbatch([1, 2, 3, 2], 1:3)
+  cx = cu(x)
+  @test sum(cx) == 4
+  @test collect(sum(cx; dims = 2)) == sum(x; dims = 2)
+  @test count(cx) == 4
+  @test cx[:] isa CuArray{Bool}
+  @test collect(cx[:]) == x[:]
+  @test collect(argmax(cx; dims = 2)) == argmax(x; dims = 2)
+end
+
+@testset "views gpu" begin  # issue 40
+  x = onehotbatch([1, 2, 3, 2], 1:3)
+  cx = cu(x)
+  v = view(cx, :, 2:3)
+  @test v isa OneHotMatrix
+  @test v == cx[:, 2:3]
+  @test collect(v) == x[:, 2:3]
+  gA = cu(rand(Float32, 2, 3))
+  @test collect(gA * v) ≈ collect(gA) * x[:, 2:3]
+  @test contains(repr("text/plain", v), "1  ⋅")
+  @test (repr(eachslice(cx; dims = 2)); true)  # issue 28
+end
+
+@testset "reshaped gpu" begin
+  x = onehotbatch([1 2 3 2; 3 3 1 2], 1:3)  # 3×2×4
+  cx = cu(x)
+
+  # still one-hot, issue 31
+  r = reshape(cx, 3, :)
+  gA = cu(rand(Float32, 2, 8))
+  @test collect(gA * r') ≈ collect(gA) * collect(r)'
+  @test collect(mul!(similar(gA, 2, 3), gA, r')) ≈ collect(gA) * collect(r)'
+  gW = cu(rand(Float32, 2, 3))
+  g = gradient(W -> sum(W * r), gW)[1]
+  @test g isa CuArray
+  @test collect(g) ≈ gradient(W -> sum(W * reshape(x, 3, :)), collect(gW))[1]
+
+  # not one-hot, issue 48
+  n = reshape(cx, 6, :)
+  gB = cu(rand(Float32, 2, 6))
+  @test collect(gB * n) ≈ collect(gB) * collect(n)
+  @test collect(mul!(similar(gB, 2, 4), gB, n)) ≈ collect(gB) * collect(n)
+  gC = cu(rand(Float32, 2, 4))
+  @test collect(gC * n') ≈ collect(gC) * collect(n)'
+  @test collect(onecold(n)) == onecold(reshape(x, 6, :))
+
+  for (y, yc) in ((r, reshape(x, 3, :)), (n, reshape(x, 6, :)))
+    @test collect(y) == Array(y) == collect(yc)
+    @test copy(y) isa CuArray{Bool}
+    @test collect(Float32.(y)) == Float32.(collect(yc))
+    @test convert(AbstractArray{Float32}, y) isa CuArray{Float32}
+    @test y == reshape(cu(x), size(y))
+    @test (repr("text/plain", y); true)
+  end
 end
