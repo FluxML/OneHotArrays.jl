@@ -109,6 +109,20 @@ _comparable(i, j) = (i isa Integer) == (j isa Integer)
 Base.mapreduce(f, op, x::GPUOneHotLike; kw...) = mapreduce(f, op, _dense(x); kw...)
 Base.count(f, x::GPUOneHotLike; kw...) = count(f, _dense(x); kw...)
 
+function Base.findall(x::GPUOneHotLike)
+  # Reshaping preserves linear positions, even if it changes the label dimension.
+  a = parent(x)
+  indices = vec(_indices(a))
+  eltype(indices) <: Integer || return findall(_dense(x))
+  L = size(a, 1)
+  positions = broadcast(indices, eachindex(indices)) do i, j
+    # A stored index outside the label range matches no row.
+    1 <= i <= L ? (j - 1) * L + Int(i) : 0
+  end
+  # keys gives integers for vectors and Cartesian indices for higher ranks.
+  return getindex.(Ref(keys(x)), filter(!iszero, positions))
+end
+
 Base.similar(x::OneHotArray{<:Any,<:Any,<:Any,<:AbstractArray}, ::Type{T}, size::Base.Dims) where T =
   similar(x.indices, T, size)
 

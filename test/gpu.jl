@@ -131,6 +131,19 @@ end
   @test collect(argmax(cx; dims = 2)) == argmax(x; dims = 2)
 end
 
+@testset "findall gpu" begin
+  x = cu(onehotbatch([3, 1, 3, 2], 1:3))
+  for y in (x, view(x, :, 2), view(x, :, 1:2:4), reshape(x, 3, 2, 2),
+            reshape(x, 2, 6), vec(x), cu(OneHotArray(Int[], 3)),
+            cu(OneHotArray([0, 3, 4, 1], 3)), cu(OneHotArray(Float32[1, 2.5], 3)))
+    expected = findall(collect(y))
+    actual = findall(y)
+    @test actual isa CuArray
+    @test eltype(actual) == eltype(expected)
+    @test collect(actual) == expected
+  end
+end
+
 @testset "views gpu" begin  # issue 40
   x = onehotbatch([1, 2, 3, 2], 1:3)
   cx = cu(x)
